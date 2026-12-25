@@ -6,7 +6,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="robots" content="noindex">
 <title>BIG Fashion Glilot map</title>
-<meta name="claude:search" content="Unofficial walking map of the BIG Fashion Glilot open-air mall, drawn along its long axis. Search shops, restrooms, lifts and parking entrances in English or Hebrew, see matches light up, and get the shortest walking route. Shows live location, a faint trail and the likely parking entry where the browser allows location; otherwise, or to correct it, drag the location dot.">
+<meta name="claude:search" content="Unofficial walking map of the BIG Fashion Glilot open-air mall, drawn along its long axis. Search shops, restrooms, lifts and parking entrances in English or Hebrew, see matches light up, and get the shortest walking route. Shows live location, and a faint trail where the browser allows location; otherwise, or to correct it, drag the location dot.">
 <style>
 :root{color-scheme:light;--bg:#e9e6df;--panel:#fff;--ink:#1c1b19;--mute:#6a665e;--line:#d8d3c8}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent;touch-action:none;-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
@@ -75,7 +75,7 @@ button:focus-visible,input:focus-visible{outline:3px solid #2a6fdb;outline-offse
       <input id="q" type="search" dir="auto" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="search" placeholder="Search / חיפוש" aria-label="Search shops, restrooms, parking and more, in English or Hebrew">
       <button id="name" hidden></button><div id="info" hidden></div>
     </div>
-    <button id="forget" hidden>Clear visit</button>
+    <button id="forget" hidden>Clear trail</button>
     <button id="lang" aria-label="Switch label language"></button>
     <button id="clear" aria-label="Clear" hidden>×</button>
   </div>
@@ -163,7 +163,7 @@ function route(from, targets) { // targets: stores, or a spot {p, f}; the neares
   const push = (d, n) => { let i = heap.push([d, n]) - 1; while (i) { const j = (i - 1) >> 1; if (heap[j][0] <= heap[i][0]) break;[heap[i], heap[j]] = [heap[j], heap[i]]; i = j } };
   const pop = () => { const r = heap[0], l = heap.pop(); if (heap.length) { heap[0] = l; let i = 0; for (;;) { let k = 2 * i + 1; if (k >= heap.length) break; if (k + 1 < heap.length && heap[k + 1][0] < heap[k][0]) k++; if (heap[i][0] <= heap[k][0]) break;[heap[i], heap[k]] = [heap[k], heap[i]]; i = k } } return r };
   for (const n of [s.a, s.b]) { const d = s.d + dist(s.q, N[n].p); if (d < D[n]) { D[n] = d; push(d, n) } }
-  const goal = new Map(targets.flatMap(t => (t.doors || (e => e ? [dist(e.q, N[e.a].p) < dist(e.q, N[e.b].p) ? e.a : e.b] : [])(snap(t.p, t.f))).map(d => [d, t])));
+  const goal = new Map(targets.flatMap(t => t.doors.map(d => [d, t])));
   while (heap.length) {
     const [d, n] = pop(); if (d > D[n]) continue;
     if (goal.has(n)) { const to = goal.get(n), path = []; for (let i = n; i >= 0; i = prev[i]) path.unshift({ p: N[i].p, f: N[i].f, via: prev[i] >= 0 && N[prev[i]].f !== N[i].f ? N[i].out.find(o => o[0] === prev[i])[2] : null });
@@ -233,8 +233,8 @@ function settle(vx = 0, vy = 0) {
 }
 
 // ---------- state ----------
-// One visit is remembered on this device: trail, last good fix and where the mall was entered.
-const VISIT_GAP = 6 * 3600e3; let visit = { trail: [], park: null, last: null };
+// One visit is remembered on this device: trail and last good fix.
+const VISIT_GAP = 6 * 3600e3; let visit = { trail: [], last: null };
 try { const v = JSON.parse(store.get('visit')); if (v && v.last && Date.now() - v.last.t < VISIT_GAP) visit = v } catch {}
 // There is one location dot and one way to use it. GPS moves it, and so does dragging it: to try the map from home,
 // or to put it right where reception is poor. "away" only means that GPS has not placed us in the mall, so the
@@ -249,14 +249,9 @@ const ARRIVE = (() => { // the lift up from the car park nearest the middle of t
 })();
 const arrive = () => ({ p: ARRIVE, acc: 0, t: 0, f: 0, idle: true }); // idle: a guess, until GPS or a finger moves it
 if (!me) me = arrive();
-const PARK = { park: 1, en: 'Likely parking entry', he: 'כניסה משוערת מהחניון', keys: ['\0park'], doors: null };
-const PARKNAME = { en: PARK.en, he: PARK.he };
-const parkSpot = () => { // named after the car park entrance beside it, if there is one
-  if (!visit.park) return null; const p = xy(visit.park.at), e = ENTRY.filter(s => floorIx[s.floor] === visit.park.f && dist(s.mid, p) < 25).sort((a, b) => dist(a.mid, p) - dist(b.mid, p))[0];
-  return Object.assign(PARK, { en: PARKNAME.en + (e ? ', ' + e.en.replace('Parking ', '') : ''), he: PARKNAME.he + (e ? ', ' + e.he.replace('חניון ', '') : ''), p: xy(visit.park.at), f: visit.park.f, floor: M.floors[visit.park.f].id }) };
-const extent = s => s.pts || [s.p];
+const extent = s => s.pts;
 const label = s => (lang === 'he' ? s.he || s.en : s.en || s.he) || '';
-const STALE = 20000, FAR = 150, IN = 25;
+const STALE = 20000, FAR = 150;
 const offMall = p => Math.hypot(Math.max(world[0] - p[0], 0, p[0] - world[2]), Math.max(world[1] - p[1], 0, p[1] - world[3]));
 const stale = () => me.idle || !me.hand && Date.now() - me.t > STALE;
 
@@ -312,10 +307,9 @@ function paint() {
     g.font = '700 14px -apple-system,system-ui,Arial,sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.direction = 'ltr';
     for (const [n, y, a] of [[up, t + 20, '↑'], [down, b - 18, '↓']]) if (n) { g.beginPath(); g.roundRect(W / 2 - 42, y - 14, 84, 28, 14); g.fillStyle = '#1c1b19'; g.fill(); g.fillStyle = '#ffc53d'; g.fillText(`${a} ${n} more`, W / 2, y + 1) }
   }
-  if (visit.park) { const k = parkSpot(), [x, y] = toS(k.p); g.globalAlpha = k.f === floor ? 1 : .5; g.beginPath(); g.roundRect(x - 13, y - 13, 26, 26, 7); g.fillStyle = sel === PARK ? GREEN : '#1b3f94'; g.fill(); g.lineWidth = 2; g.strokeStyle = '#fff'; g.stroke(); g.fillStyle = '#fff'; g.font = '700 17px -apple-system,system-ui,Arial,sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('P', x, y + 1); g.globalAlpha = 1 }
   {
     const [x, y] = toS(me.p), c = stale() ? '#77736b' : '#2a6fdb'; g.globalAlpha = me.f === floor ? 1 : .45;
-    g.beginPath(); g.arc(x, y, drag && drag.what === 'me' ? 34 : Math.max(16, me.hand ? 0 : me.acc * view.k), 0, 7); g.fillStyle = c + '26'; g.fill(); g.strokeStyle = c + '66'; g.lineWidth = 1; g.stroke();
+    g.beginPath(); g.arc(x, y, drag ? 34 : Math.max(16, me.hand ? 0 : me.acc * view.k), 0, 7); g.fillStyle = c + '26'; g.fill(); g.strokeStyle = c + '66'; g.lineWidth = 1; g.stroke();
     const h = heading(); if (h) { const a = (h.deg + TURN - 90) * Math.PI / 180, fade = g.createRadialGradient(x, y, 6, x, y, 52); fade.addColorStop(0, c + 'cc'); fade.addColorStop(1, c + '00'); g.beginPath(); g.moveTo(x, y); g.arc(x, y, 52, a - .5, a + .5); g.closePath(); g.fillStyle = fade; g.fill(); g.beginPath(); g.moveTo(x + 18 * Math.cos(a), y + 18 * Math.sin(a)); for (const o of [-.55, .55]) g.lineTo(x + 10 * Math.cos(a + o), y + 10 * Math.sin(a + o)); g.closePath(); g.fillStyle = c; g.fill() }
     g.beginPath(); g.arc(x, y, 8, 0, 7); g.fillStyle = c; g.fill(); g.lineWidth = 3; g.strokeStyle = '#fff'; g.stroke(); g.globalAlpha = 1;
   }
@@ -410,7 +404,7 @@ function deselect() { sel = path = null; card(); draw() }
 function card() {
   const typing = document.activeElement === $('q'), on = !!sel; $('box').classList.toggle('two', on);
   $('q').hidden = on && !typing; $('name').hidden = !on || typing; $('info').hidden = !on;
-  $('clear').hidden = !on && !$('q').value; $('lang').hidden = !$('clear').hidden; $('forget').hidden = !on || !sel.park;
+  $('clear').hidden = !on && !$('q').value; $('lang').hidden = !$('clear').hidden; $('forget').hidden = true;
   marks();
   if (!on) return status();
   const a = label(sel), b = lang === 'he' ? sel.en : sel.he, bdi = t => Object.assign(document.createElement('bdi'), { textContent: t }), small = document.createElement('small');
@@ -464,18 +458,18 @@ $('name').onclick = $('info').onclick = () => { // back to searching: among the 
 };
 
 // ---------- dragging the dot, or the P ----------
-let drag = null; // { what: 'me' | 'park', at: finger, dx, dy: from finger to dot }
-const hit = (x, y) => { const near = (p, d) => { const [a, b] = toS(p); return Math.hypot(a - x, b - y) < d }; return near(me.p, 28) ? 'me' : visit.park && near(parkSpot().p, 22) ? 'park' : null };
-function startDrag(what, x, y) {
-  const o = toS(what === 'me' ? me.p : parkSpot().p); drag = { what, at: [x, y], dx: o[0] - x, dy: o[1] - y }; follow = false; anim++;
-  if (what === 'me') { if (gps && offMall(gps.p) < FAR) hold = gps.p; if (away && !visit.last) remember({ ...me, t: Date.now() }) }
+let drag = null; // { at: finger, dx, dy: from finger to dot }
+const hit = (x, y) => dist(toS(me.p), [x, y]) < 28;
+function startDrag(x, y) {
+  const o = toS(me.p); drag = { at: [x, y], dx: o[0] - x, dy: o[1] - y }; follow = false; anim++;
+  if (gps && offMall(gps.p) < FAR) hold = gps.p; if (away && !visit.last) remember({ ...me, t: Date.now() });
   status(); let last = performance.now(), drawn = null;
   (function step(now) {
     if (!drag) return; const s = Math.min(.05, Math.max(0, now - last) / 1000), [x, y] = drag.at, t = head() + 45, b = H - sheet() - 45; last = now;
     const push = (v, lo, hi) => Math.max(-1, Math.min(0, (v - lo) / 45)) + Math.min(1, Math.max(0, (v - hi) / 45)); // near an edge the map scrolls along
     view.y += push(y, t, b) * 420 * s / view.k; if (!wide()) view.x += push(x, 30, W - 30) * 260 * s / view.k; clamp();
     const q = toW(x + drag.dx, y + drag.dy), p = [Math.max(world[0], Math.min(world[2], q[0])), Math.max(world[1], Math.min(world[3], q[1]))];
-    if (!drawn || dist(p, drawn) > .3) { drawn = p; drag.what === 'me' ? place(p) : movePark(p) } draw(); requestAnimationFrame(step);
+    if (!drawn || dist(p, drawn) > .3) { drawn = p; place(p) } draw(); requestAnimationFrame(step);
   })(last);
 }
 function place(p) {
@@ -483,34 +477,33 @@ function place(p) {
   if (dist(drag.from, p) > 2) { const deg = mod(Math.atan2(p[0] - drag.from[0], drag.from[1] - p[1]) * 180 / Math.PI - TURN), old = course && now - course.t < 1000 ? course.deg : deg; course = { deg: mod(old + (mod(deg - old + 180) - 180) * .5), t: now }; drag.from = p; dial() }
   me = { p, acc: 5, t: now, f: floor, hand: true }; if (d > 0) remember(me); if (sel) reroute(false);
 }
-function movePark(p) { visit.park = { at: ll(p), f: floor, t: visit.park.t }; saveVisit(); parkSpot(); if (sel) reroute(false) }
 function endDrag() { drag = null; settle(); saveVisit(); if (sel) card(); else status(); draw() }
 
 // ---------- GPS ----------
-function newVisit() { visit = { trail: [], park: null, last: null }; if (!away) store.set('visit', '') }
+function newVisit() { visit = { trail: [], last: null }; if (!away) store.set('visit', '') }
 function remember(f) { // f: a fix good enough to keep
   if (visit.last && f.t - visit.last.t > VISIT_GAP) newVisit();
   const off = offMall(f.p), at = ll(f.p).map(v => +v.toFixed(6)); if (off > FAR) return;
-  if (!visit.park && off <= IN && f.acc <= 50) visit.park = { at, f: f.f, t: f.t };
   const e = visit.trail[visit.trail.length - 1]; if (f.acc <= 40 && (!e || dist(xy(e), f.p) > Math.max(4, f.acc / 3))) { visit.trail.push([...at, f.t]); if (visit.trail.length > 3000) visit.trail.shift() }
   visit.last = { at, acc: f.acc, t: f.t, f: f.f }; saveVisit();
 }
 function standOn(i) { me.f = i; if (visit.last) { visit.last.f = i; saveVisit() } if (sel) reroute(false); draw(); note(`You are on the ${M.floors[i].name.toLowerCase()}.`) }
-$('forget').onclick = () => { newVisit(); if (away) me = arrive(); deselect() };
+$('forget').onclick = () => { newVisit(); card(); draw() }; // offered for a moment after a tap on the dot
+let offer = 0; function offerClear() { card(); $('forget').hidden = false; $('lang').hidden = true; clearTimeout(offer); offer = setTimeout(card, 6000) }
 function onFix(pos) {
   const c = pos.coords, p = xy([c.longitude, c.latitude]), now = Date.now(); gpsErr = '';
   if (typeof c.heading === 'number' && c.heading >= 0 && c.speed > .5) { course = { deg: c.heading, t: now }; dial() }
   gps = { p, acc: c.accuracy, t: now };
   if (offMall(p) >= FAR) { // not at the mall: the dot stays, free to be dragged
-    if (!away) { away = true; hold = null; visit = { trail: [], park: null, last: null }; me = arrive(); if (sel) sel.park ? deselect() : reroute(false) }
+    if (!away) { away = true; hold = null; visit = { trail: [], last: null }; me = arrive(); if (sel) reroute(false) }
     return sel ? card() : status();
   }
   if (away) { // arrived: take up the saved visit, if it is recent
-    away = false; drag = hold = null; visit = { trail: [], park: null, last: null }; if (sel && sel.park) deselect();
+    away = false; drag = hold = null; visit = { trail: [], last: null };
     try { const v = JSON.parse(store.get('visit')); if (v && v.last && now - v.last.t < VISIT_GAP) visit = v } catch {}
     me = visit.last ? { p: xy(visit.last.at), acc: visit.last.acc, t: visit.last.t, f: visit.last.f } : { ...arrive(), acc: 1e9 };
   }
-  if (drag && drag.what === 'me') return;
+  if (drag) return;
   if (hold) { if (dist(p, hold) < Math.max(15, c.accuracy)) return; hold = null } // a dragged dot stays put until GPS sees us move on
   // Under roofs a fix can jump far off: keep a recent good one over a much worse one.
   // Such a fix is only believed when it puts you clearly somewhere else.
@@ -544,7 +537,7 @@ cv.addEventListener('pointerdown', e => { cv.setPointerCapture(e.pointerId); ptr
 cv.addEventListener('pointermove', e => {
   const o = ptr.get(e.pointerId); if (!o) return; const n = [e.clientX, e.clientY], before = [...ptr.values()].map(p => [...p]); ptr.set(e.pointerId, n); const after = [...ptr.values()];
   const mid = a => [a.reduce((s, p) => s + p[0], 0) / a.length, a.reduce((s, p) => s + p[1], 0) / a.length], a = mid(before), b = mid(after);
-  moved += dist(o, n); if (grab) { if (drag) drag.at = n; else if (moved > 6) startDrag(grab, ...n); return }
+  moved += dist(o, n); if (grab) { if (drag) drag.at = n; else if (moved > 6) startDrag(...n); return }
   if (after.length > 1) { follow = false; view.x -= (b[0] - a[0]) / view.k; view.y -= (b[1] - a[1]) / view.k; if (after.length === 2) zoomAt(b[0], b[1], dist(after[0], after[1]) / Math.max(1, dist(before[0], before[1]))); return draw() }
   if (moved <= 8) return; follow = false;
   const X = Math.abs(n[0] - pan.x), Y = Math.abs(n[1] - pan.y), mx = n[0] - o[0], my = n[1] - o[1], now = performance.now(), s = Math.max(.004, (now - pan.t) / 1000);
@@ -581,7 +574,7 @@ for (const t of ['pageshow', 'orientationchange']) addEventListener(t, unzoom);
 $('q').addEventListener('blur', () => setTimeout(unzoom, 100));
 function tap(p) {
   if (me.f !== floor && dist(toS(p), toS(me.p)) < 28) return standOn(floor);
-  if (visit.park && dist(toS(p), toS(parkSpot().p)) < 22) { matches = []; $('q').value = ''; $('clear').hidden = true; return select(PARK, true) }
+  if (!sel && !matches.length && visit.trail.length > 1 && dist(toS(p), toS(me.p)) < 16) return offerClear();
   const at = toS(p), pic = shownIcons.map(o => [Math.hypot(o.x - at[0], o.y - at[1]) - o.r, o.s]).filter(o => o[0] < 7).sort((a, b) => a[0] - b[0])[0]; if (pic) return select(pic[1], true, true);
   const here = M.stores.filter(s => !s.icon && floorIx[s.floor] === floor && inside(p, s.pts)), s = here[(here.indexOf(sel) + 1) % here.length]; if (s) select(s, true, true); else { $('list').hidden = true; if (sel) several() ? deselect() : wipe(); else status() }
 }
