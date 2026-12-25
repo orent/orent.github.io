@@ -383,13 +383,13 @@ function labels(on, hot, busy) {
   const used = shownIcons.map(({ x, y, r }) => [x - r, y - r, x + r, y + r]), order = M.stores.filter(s => !s.icon && on(s)).sort((a, b) => hot.has(b) - hot.has(a) || (b.box[2] - b.box[0]) * (b.box[3] - b.box[1]) - (a.box[2] - a.box[0]) * (a.box[3] - a.box[1]));
   g.textAlign = 'center'; g.textBaseline = 'middle'; g.direction = lang === 'he' ? 'rtl' : 'ltr';
   for (const s of order) {
-    const h = hot.has(s), text = !busy ? M.stores.filter(o => o.id === s.id).map(label).join(' / ') : label(s); if (!text || busy && !h) continue;
+    const h = hot.has(s), text = !h ? M.stores.filter(o => o.id === s.id).map(label).join(' / ') : label(s); if (!text || busy && !sel && !h) continue; // names of the others give way only to a list of matches
     let [x, y] = toS(s.mid); const sw = (s.box[2] - s.box[0]) * view.k, sh = (s.box[3] - s.box[1]) * view.k; if (x < -60 || x > W + 60 || y < -30 || y > H + 30) continue;
     const size = h ? 14 : 12; g.font = `${h ? 700 : 500} ${size}px -apple-system,system-ui,Arial,sans-serif`;
     const lines = wrap(text, h ? 130 : Math.max(sw - 4, 30)), w = Math.max(...lines.map(l => g.measureText(l).width)), hh = lines.length * size * 1.15;
     if (!h && (w > sw + 2 || hh > sh + 2)) continue; if (wide()) x = Math.max(w / 2 + 4, Math.min(W - w / 2 - 4, x)); // keep names at the mall's edges on screen
     const r = [x - w / 2 - 2, y - hh / 2 - 1, x + w / 2 + 2, y + hh / 2 + 1]; if (used.some(u => r[0] < u[2] && r[2] > u[0] && r[1] < u[3] && r[3] > u[1])) continue; used.push(r);
-    lines.forEach((l, i) => { const ly = y + (i - (lines.length - 1) / 2) * size * 1.15; g.lineWidth = 3; g.strokeStyle = s === sel ? GREEN : h ? '#ffc53d' : '#dfe6ee'; g.strokeText(l, x, ly); g.fillStyle = s === sel ? '#fff' : '#1c1b19'; g.fillText(l, x, ly) });
+    lines.forEach((l, i) => { const ly = y + (i - (lines.length - 1) / 2) * size * 1.15; g.lineWidth = 3; g.strokeStyle = s === sel ? GREEN : h ? '#ffc53d' : busy ? '#ebe7de' : '#dfe6ee'; g.strokeText(l, x, ly); g.fillStyle = s === sel ? '#fff' : busy && !h ? '#5a554b' : '#1c1b19'; g.fillText(l, x, ly) });
   }
 }
 
