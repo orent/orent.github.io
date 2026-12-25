@@ -175,16 +175,18 @@ function route(from, targets) { // targets: stores, or a spot {p, f}; the neares
 }
 
 // ---------- view: pan and zoom only ----------
-const cv = $('c'), g = cv.getContext('2d'); let W, H, dpr, fit;
+const cv = $('c'), g = cv.getContext('2d'); let W, H, dpr, fit, whole, leave; // scales: mall as wide as the screen, its whole length on screen, and the point between them where one lets go to the other
 const view = { x: (world[0] + world[2]) / 2, y: (world[1] + world[3]) / 2, k: 1 };
 const PAD = { t: 58, b: 10 };
 // The normal view has the mall exactly as wide as the screen. Everything returns to it, and only a clear pinch or sideways drag leaves it.
 const mall = box([...M.stores.filter(s => !s.icon), ...M.shapes.filter(s => s.kind === 'walk')].flatMap(s => s.pts)), CX = (mall[0] + mall[2]) / 2, SNAP = 1.2;
-const wide = () => view.k < fit * SNAP;
-const limit = k => Math.max(fit * .9, Math.min(Math.max(fit * 3.5, 9), k));
+const wide = () => view.k > leave && view.k < fit * SNAP, far = () => view.k <= leave;
+const home = () => wide() ? fit : far() && view.k < whole * 1.15 ? whole : 0; // the scale to snap to, if any
+const limit = k => Math.max(whole * .9, Math.min(Math.max(fit * 3.5, 9), k));
 function clamp() {
-  view.k = limit(view.k);
-  for (const [ax, lo, hi, size, a, b] of [['x', mall[0], mall[2], W, 12, 66], ['y', world[1], world[3], H, head(), PAD.b + sheet()]]) {
+  view.k = limit(view.k); const u = whole < leave ? Math.max(0, Math.min(1, (leave - view.k) / (leave - whole))) : 0, end = i => world[i] + (mall[i] - world[i]) * u; // zoomed right out, only the mall itself counts
+  for (const [ax, lo, hi, size, a, b] of [['x', mall[0], mall[2], W, 12, 66], ['y', end(1), end(3), H, head(), PAD.b + sheet()]]) {
+    if (ax === 'x' && view.k < fit) { const t = Math.max(0, view.k - leave) / (fit - leave) / view.k; view.x = Math.max(CX - a * t, Math.min(CX + b * t, view.x)); continue } // narrower than the screen: drawn to the middle
     const min = lo - a / view.k + size / 2 / view.k, max = hi + b / view.k - size / 2 / view.k;
     view[ax] = min > max ? ax === 'x' ? CX : (min + max) / 2 : Math.max(min, Math.min(max, view[ax]));
   }
@@ -195,16 +197,17 @@ if (window.visualViewport) visualViewport.addEventListener('resize', () => { con
 const refocus = () => { if (sel) show(path ? box(path.path.map(q => q.p).concat(extent(sel))) : box(extent(sel)), path ? path.path[0].p : null); else if (matches.length) showMatches(); else draw() };
 const showMatches = () => { const m = matches.filter(s => floorIx[s.floor] === floor); if (m.length) show(box(m.flatMap(s => s.pts)), m[0].mid) };
 function resize() {
-  const was = fit; dpr = Math.min(3, devicePixelRatio || 1); W = cv.clientWidth; H = cv.clientHeight; cv.width = W * dpr; cv.height = H * dpr;
+  const was = fit, out = !!was && far(); dpr = Math.min(3, devicePixelRatio || 1); W = cv.clientWidth; H = cv.clientHeight; cv.width = W * dpr; cv.height = H * dpr;
   fit = W / (mall[2] - mall[0]); if (W > H) fit = Math.min(fit, 2.2 * (H - PAD.t - PAD.b) / (world[3] - world[1])); // on a screen wider than tall, show more of the length
-  if (!was || view.k < was * SNAP) { view.k = fit; view.x = CX } else view.k *= fit / was; draw();
+  whole = Math.min(fit, (H - PAD.t - PAD.b - 12) / (mall[3] - mall[1])); leave = Math.max(fit * .85, Math.sqrt(fit * whole)); if (whole > fit * .8) leave = whole * .8; // too close to the normal view to be worth a second one
+  if (out && whole < leave) view.k = whole; else if (!was || view.k < was * SNAP) { view.k = fit; view.x = CX } else view.k *= fit / was; draw();
 }
 const toS = p => [(p[0] - view.x) * view.k + W / 2, (p[1] - view.y) * view.k + H / 2];
 const toW = (x, y) => [(x - W / 2) / view.k + view.x, (y - H / 2) / view.k + view.y];
 let anim = 0;
 // Scroll a box of the map into the free part of the screen, at full width, and only if it isn't there already.
 function show(b, at, keep) { // at: what must stay in view when the box is too tall; keep: stay zoomed in if we are
-  const k = keep && !wide() ? view.k : fit, x = k === fit ? CX : (b[0] + b[2]) / 2, sx = v => (v - x) * k + W / 2;
+  const k = far() || keep && !wide() ? view.k : fit, x = k <= fit ? CX : (b[0] + b[2]) / 2, sx = v => (v - x) * k + W / 2;
   const top = head() + 10; let bot = H - sheet() - 44; const need = (b[3] - b[1]) * k, side = $('side').offsetHeight + 8;
   if (sx(b[2]) > W - 58 && bot - top - side > Math.max(110, need)) bot -= side; // and of the buttons
   const h = bot - top, y0 = (b[1] - view.y) * k + H / 2; let y = view.y;
@@ -219,13 +222,13 @@ const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 // After a gesture: glide on a little, and settle back to full width unless the map was clearly zoomed in or pushed aside.
 let gliding = false;
 function settle(vx = 0, vy = 0) {
-  const id = ++anim, back = wide(), aside = back && Math.abs(view.k / fit - 1) < .02 && Math.abs(view.x - CX) * view.k > 45; let last = performance.now();
-  if (back) vx = 0; if (calm()) { if (back) { view.k = fit; if (!aside) view.x = CX } return draw() }
+  const id = ++anim, back = home(), aside = back === fit && Math.abs(view.k / fit - 1) < .02 && Math.abs(view.x - CX) * view.k > 45; let last = performance.now();
+  if (back) vx = 0; if (calm()) { if (back) { view.k = back; if (!aside) view.x = CX } return draw() }
   (function step(now) {
     if (id !== anim) { gliding = false; return } const s = Math.min(.05, Math.max(0, now - last) / 1000), e = 1 - Math.exp(-s * 14), slow = Math.exp(-s * 3.5); last = now;
-    view.x -= vx * s / view.k; view.y -= vy * s / view.k; vx *= slow; vy *= slow; if (back) { view.k += (fit - view.k) * e; if (!aside) view.x += (CX - view.x) * e }
-    gliding = Math.hypot(vx, vy) > 60; const rest = Math.hypot(vx, vy) < 12 && (!back || Math.abs(view.k / fit - 1) < .001 && (aside || Math.abs(view.x - CX) * view.k < .5));
-    if (rest) { gliding = false; if (back) { view.k = fit; if (!aside) view.x = CX } } draw(); if (!rest) requestAnimationFrame(step);
+    view.x -= vx * s / view.k; view.y -= vy * s / view.k; vx *= slow; vy *= slow; if (back) { view.k += (back - view.k) * e; if (!aside) view.x += (CX - view.x) * e }
+    gliding = Math.hypot(vx, vy) > 60; const rest = Math.hypot(vx, vy) < 12 && (!back || Math.abs(view.k / back - 1) < .001 && (aside || Math.abs(view.x - CX) * view.k < .5));
+    if (rest) { gliding = false; if (back) { view.k = back; if (!aside) view.x = CX } } draw(); if (!rest) requestAnimationFrame(step);
   })(last);
 }
 
