@@ -8,7 +8,7 @@
 <title>BIG Fashion Glilot map</title>
 <meta name="claude:search" content="Unofficial walking map of the BIG Fashion Glilot open-air mall, drawn along its long axis. Search stores in English or Hebrew, see matches light up, and get the shortest walking route. Shows live location, a faint trail and the likely parking entry where the browser allows location; otherwise, or to correct it, drag the location dot.">
 <style>
-:root{color-scheme:light;--bg:#e9e6df;--panel:#fff;--ink:#1c1b19;--mute:#6a665e;--line:#d8d3c8;--accent:#d6204e}
+:root{color-scheme:light;--bg:#e9e6df;--panel:#fff;--ink:#1c1b19;--mute:#6a665e;--line:#d8d3c8}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html,body{margin:0;height:100%;overflow:hidden;overscroll-behavior:none;background:var(--bg);color:var(--ink);font:16px/1.4 -apple-system,system-ui,"Segoe UI",Arial,sans-serif}
 canvas{position:fixed;inset:0;width:100%;height:100%;touch-action:none}
@@ -155,34 +155,57 @@ function route(from, targets) { // targets: stores, or a spot {p, f}; the neares
 // ---------- view: pan and zoom only ----------
 const cv = $('c'), g = cv.getContext('2d'); let W, H, dpr, fit;
 const view = { x: (world[0] + world[2]) / 2, y: (world[1] + world[3]) / 2, k: 1 };
-const PAD = { t: 76, b: 20, s: 12 };
+const PAD = { t: 76, b: 20 };
+// The normal view has the mall exactly as wide as the screen. Everything returns to it, and only a clear pinch or sideways drag leaves it.
+const mall = box([...M.stores, ...M.shapes.filter(s => s.kind === 'walk')].flatMap(s => s.pts)), CX = (mall[0] + mall[2]) / 2, SNAP = 1.2;
+const wide = () => view.k < fit * SNAP;
+const limit = k => Math.max(fit * .9, Math.min(Math.max(fit * 3.5, 9), k));
 function clamp() {
-  view.k = Math.max(fit, Math.min(Math.max(fit * 3.5, 9), view.k));
-  for (const [ax, lo, hi, size, a, b] of [['x', world[0], world[2], W, PAD.s, 66], ['y', world[1], world[3], H, head(), PAD.b + sheet()]]) {
+  view.k = limit(view.k);
+  for (const [ax, lo, hi, size, a, b] of [['x', mall[0], mall[2], W, 12, 66], ['y', world[1], world[3], H, head(), PAD.b + sheet()]]) {
     const min = lo - a / view.k + size / 2 / view.k, max = hi + b / view.k - size / 2 / view.k;
-    view[ax] = min > max ? (min + max) / 2 : Math.max(min, Math.min(max, view[ax]));
+    view[ax] = min > max ? ax === 'x' ? CX : (min + max) / 2 : Math.max(min, Math.min(max, view[ax]));
   }
 }
 let kb = 0; // the phone keyboard covers the bottom of the page: lift the card above it
 const sheet = () => kb + ($('card').hidden ? 0 : $('card').offsetHeight), head = () => PAD.t + ($('list').hidden ? 0 : $('list').offsetHeight + 6);
 if (window.visualViewport) visualViewport.addEventListener('resize', () => { const v = visualViewport; if (v.scale > 1.01) return; const n = Math.max(0, innerHeight - v.height); if (Math.abs(n - kb) < 2) return; kb = n; document.documentElement.style.setProperty('--kb', kb + 'px'); refocus() });
-const refocus = () => { if (sel) show(path ? box(path.path.map(q => q.p).concat(extent(sel))) : box(extent(sel)), path ? 4 : Math.max(3, fit * 1.4), path ? path.path[0].p : null); else if (matches.length) showMatches(); else draw() };
-const showMatches = () => { const m = matches.filter(s => floorIx[s.floor] === floor); if (m.length) show(box(m.flatMap(s => s.pts)), fit * 1.4, m[0].mid) };
+const refocus = () => { if (sel) show(path ? box(path.path.map(q => q.p).concat(extent(sel))) : box(extent(sel)), path ? path.path[0].p : null); else if (matches.length) showMatches(); else draw() };
+const showMatches = () => { const m = matches.filter(s => floorIx[s.floor] === floor); if (m.length) show(box(m.flatMap(s => s.pts)), m[0].mid) };
 function resize() {
-  const first = !fit; dpr = Math.min(3, devicePixelRatio || 1); W = innerWidth; H = innerHeight; cv.width = W * dpr; cv.height = H * dpr;
-  fit = Math.min((W - 2 * PAD.s) / (world[2] - world[0]) * .93, 2.2 * (H - PAD.t - PAD.b) / (world[3] - world[1])); // zoomed out fully: a little more than the mall's width
-  if (first) view.k = fit; draw();
+  const was = fit; dpr = Math.min(3, devicePixelRatio || 1); W = innerWidth; H = innerHeight; cv.width = W * dpr; cv.height = H * dpr;
+  fit = W / (mall[2] - mall[0]); if (W > H) fit = Math.min(fit, 2.2 * (H - PAD.t - PAD.b) / (world[3] - world[1])); // on a screen wider than tall, show more of the length
+  if (!was || view.k < was * SNAP) { view.k = fit; view.x = CX } else view.k *= fit / was; draw();
 }
 const toS = p => [(p[0] - view.x) * view.k + W / 2, (p[1] - view.y) * view.k + H / 2];
 const toW = (x, y) => [(x - W / 2) / view.k + view.x, (y - H / 2) / view.k + view.y];
 let anim = 0;
-function show(b, maxK = 5, at) { // at: what must stay in view when the box is too tall // bring a box of the map into the free part of the screen
-  const top = head() + 10, bot = sheet() + 30, w = W - 100, h = Math.max(80, H - top - bot);
-  const k = Math.max(fit, Math.min(maxK, w / Math.max(1, b[2] - b[0]), h / Math.max(1, b[3] - b[1])));
-  let cy = (b[1] + b[3]) / 2; const room = h / k / 2 - 12; if (at && b[3] - b[1] > h / k) cy = Math.max(at[1] - room, Math.min(at[1] + room, cy));
-  const to = { k, x: (b[0] + b[2]) / 2, y: cy + (H / 2 - (top + h / 2)) / k }, from = { ...view }, t0 = performance.now(), id = ++anim;
-  const ms = matchMedia('(prefers-reduced-motion: reduce)').matches ? 1 : 300;
+// Scroll a box of the map into the free part of the screen, at full width, and only if it isn't there already.
+function show(b, at, keep) { // at: what must stay in view when the box is too tall; keep: stay zoomed in if we are
+  const k = keep && !wide() ? view.k : fit, x = k === fit ? CX : (b[0] + b[2]) / 2, sx = v => (v - x) * k + W / 2;
+  let top = head() + 10, bot = H - sheet() - 14; const need = (b[3] - b[1]) * k, side = $('side').offsetHeight + 8;
+  if ($('list').hidden && sx(b[0]) < 88 && bot - top - 95 > Math.max(110, need)) top += 95; // clear of the compass
+  if (sx(b[2]) > W - 66 && bot - top - side > Math.max(110, need)) bot -= side; // and of the buttons
+  const h = bot - top, y0 = (b[1] - view.y) * k + H / 2; let y = view.y;
+  if (need > h || y0 < top || y0 + need > bot) {
+    let cy = (b[1] + b[3]) / 2; const room = h / k / 2 - 30 / k; if (at && need > h) cy = Math.max(at[1] - room, Math.min(at[1] + room, cy));
+    y = cy + (H / 2 - (top + h / 2)) / k;
+  }
+  const to = { k, x, y }, from = { ...view }, t0 = performance.now(), id = ++anim, ms = calm() ? 1 : 300;
   (function step(t) { if (id !== anim) return; const u = Math.max(0, Math.min(1, (t - t0) / ms)), e = u * (2 - u); for (const a of ['k', 'x', 'y']) view[a] = from[a] + (to[a] - from[a]) * e; draw(); if (u < 1) requestAnimationFrame(step) })(t0);
+}
+const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+// After a gesture: glide on a little, and settle back to full width unless the map was clearly zoomed in or pushed aside.
+let gliding = false;
+function settle(vx = 0, vy = 0) {
+  const id = ++anim, back = wide(), aside = back && Math.abs(view.k / fit - 1) < .02 && Math.abs(view.x - CX) * view.k > 45; let last = performance.now();
+  if (back) vx = 0; if (calm()) { if (back) { view.k = fit; if (!aside) view.x = CX } return draw() }
+  (function step(now) {
+    if (id !== anim) { gliding = false; return } const s = Math.min(.05, Math.max(0, now - last) / 1000), e = 1 - Math.exp(-s * 14), slow = Math.exp(-s * 3.5); last = now;
+    view.x -= vx * s / view.k; view.y -= vy * s / view.k; vx *= slow; vy *= slow; if (back) { view.k += (fit - view.k) * e; if (!aside) view.x += (CX - view.x) * e }
+    gliding = Math.hypot(vx, vy) > 60; const rest = Math.hypot(vx, vy) < 12 && (!back || Math.abs(view.k / fit - 1) < .001 && (aside || Math.abs(view.x - CX) * view.k < .5));
+    if (rest) { gliding = false; if (back) { view.k = fit; if (!aside) view.x = CX } } draw(); if (!rest) requestAnimationFrame(step);
+  })(last);
 }
 
 // ---------- state ----------
@@ -244,15 +267,15 @@ if (store.get('compass')) document.addEventListener('click', startCompass, { onc
 // ---------- drawing ----------
 let queued = false; const draw = () => { if (!queued) { queued = true; requestAnimationFrame(paint) } };
 const trace = pts => { g.beginPath(); for (const p of pts) g.lineTo(...toS(p)); g.closePath() };
-const COLORS = { ground: '#f7f5f0', walk: '#fffdf8', building: '#d9d4c9', green: '#d5e3c4', service: '#e3dfd6', void: '#dcd8ce', stairs: '#b9c6d6', wc: '#cfe6f2' };
+const GREEN = '#0c8a4a', COLORS = { ground: '#f7f5f0', walk: '#fffdf8', building: '#d9d4c9', green: '#d5e3c4', service: '#e3dfd6', void: '#dcd8ce', stairs: '#b9c6d6', wc: '#cfe6f2' };
 function paint() {
   queued = false; clamp(); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.fillStyle = '#e9e6df'; g.fillRect(0, 0, W, H); g.lineJoin = g.lineCap = 'round';
   const on = s => floorIx[s.floor] === floor, busy = matches.length > 0 || sel, hot = new Set(sel ? [sel, ...matches] : matches);
   for (const s of M.shapes) if (on(s)) { trace(s.pts); g.fillStyle = COLORS[s.kind] || COLORS.service; g.fill() }
-  for (const s of M.stores) if (on(s)) { trace(s.pts); g.fillStyle = s === sel ? '#d6204e' : hot.has(s) ? '#ffc53d' : busy ? '#ebe7de' : s.amenity ? COLORS.wc : '#dfe6ee'; g.fill(); g.strokeStyle = hot.has(s) ? '#1c1b19' : '#b9b4a8'; g.lineWidth = hot.has(s) ? 1.5 : .75; g.stroke() }
+  for (const s of M.stores) if (on(s)) { trace(s.pts); g.fillStyle = s === sel ? GREEN : hot.has(s) ? '#ffc53d' : busy ? '#ebe7de' : s.amenity ? COLORS.wc : '#dfe6ee'; g.fill(); g.strokeStyle = hot.has(s) ? '#1c1b19' : '#b9b4a8'; g.lineWidth = hot.has(s) ? 1.5 : .75; g.stroke() }
   history();
-  if (path) for (const [w, c] of [[9, '#fff'], [5, '#2a6fdb']]) { // other floors are drawn faint
-    for (let i = 1; i < path.path.length; i++) { const a = path.path[i - 1], b = path.path[i], here = a.f === floor && b.f === floor; g.globalAlpha = here ? 1 : .22; g.beginPath(); g.moveTo(...toS(a.p)); g.lineTo(...toS(b.p)); g.lineWidth = w; g.strokeStyle = c; if (here || w === 5) g.stroke() } g.globalAlpha = 1;
+  if (path) for (const [w, c] of [[10, '#fff'], [6, GREEN]]) { // other floors are drawn faint
+    for (let i = 1; i < path.path.length; i++) { const a = path.path[i - 1], b = path.path[i], here = a.f === floor && b.f === floor; g.globalAlpha = here ? 1 : .22; g.beginPath(); g.moveTo(...toS(a.p)); g.lineTo(...toS(b.p)); g.lineWidth = w; g.strokeStyle = c; if (here || w === 6) g.stroke() } g.globalAlpha = 1;
   }
   if (path) for (let i = 1; i < path.path.length; i++) { const a = path.path[i - 1], b = path.path[i]; if (a.f !== b.f) { const [x, y] = toS(a.f === floor ? a.p : b.p), up = b.f > a.f; g.beginPath(); g.arc(x, y, 12, 0, 7); g.fillStyle = '#1c1b19'; g.fill(); g.beginPath(); const d = up ? -1 : 1; g.moveTo(x, y + 6 * d); g.lineTo(x - 6, y - 4 * d); g.lineTo(x + 6, y - 4 * d); g.closePath(); g.fillStyle = '#fff'; g.fill() } }
   labels(on, hot, busy);
@@ -261,7 +284,7 @@ function paint() {
     g.font = '700 14px -apple-system,system-ui,Arial,sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.direction = 'ltr';
     for (const [n, y, a] of [[up, t + 20, '↑'], [down, b - 18, '↓']]) if (n) { g.beginPath(); g.roundRect(W / 2 - 42, y - 14, 84, 28, 14); g.fillStyle = '#1c1b19'; g.fill(); g.fillStyle = '#ffc53d'; g.fillText(`${a} ${n} more`, W / 2, y + 1) }
   }
-  if (visit.park) { const k = parkSpot(), [x, y] = toS(k.p); g.globalAlpha = k.f === floor ? 1 : .5; g.beginPath(); g.roundRect(x - 13, y - 13, 26, 26, 7); g.fillStyle = '#0b7a4b'; g.fill(); g.lineWidth = sel === PARK ? 4 : 2; g.strokeStyle = sel === PARK ? '#d6204e' : '#fff'; g.stroke(); g.fillStyle = '#fff'; g.font = '700 17px -apple-system,system-ui,Arial,sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('P', x, y + 1); g.globalAlpha = 1 }
+  if (visit.park) { const k = parkSpot(), [x, y] = toS(k.p); g.globalAlpha = k.f === floor ? 1 : .5; g.beginPath(); g.roundRect(x - 13, y - 13, 26, 26, 7); g.fillStyle = sel === PARK ? GREEN : '#1b3f94'; g.fill(); g.lineWidth = 2; g.strokeStyle = '#fff'; g.stroke(); g.fillStyle = '#fff'; g.font = '700 17px -apple-system,system-ui,Arial,sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('P', x, y + 1); g.globalAlpha = 1 }
   {
     const [x, y] = toS(me.p), c = stale() ? '#77736b' : '#2a6fdb'; g.globalAlpha = me.f === floor ? 1 : .45;
     g.beginPath(); g.arc(x, y, drag && drag.what === 'me' ? 34 : Math.max(16, me.hand ? 0 : me.acc * view.k), 0, 7); g.fillStyle = c + '26'; g.fill(); g.strokeStyle = c + '66'; g.lineWidth = 1; g.stroke();
@@ -297,12 +320,12 @@ function labels(on, hot, busy) {
   g.textAlign = 'center'; g.textBaseline = 'middle'; g.direction = lang === 'he' ? 'rtl' : 'ltr';
   for (const s of order) {
     const h = hot.has(s), text = !busy && !s.amenity ? M.stores.filter(o => o.id === s.id && !o.amenity).map(label).join(' / ') : label(s); if (!text || busy && !h) continue;
-    const [x, y] = toS(s.mid), sw = (s.box[2] - s.box[0]) * view.k, sh = (s.box[3] - s.box[1]) * view.k; if (x < -60 || x > W + 60 || y < -30 || y > H + 30) continue;
+    let [x, y] = toS(s.mid); const sw = (s.box[2] - s.box[0]) * view.k, sh = (s.box[3] - s.box[1]) * view.k; if (x < -60 || x > W + 60 || y < -30 || y > H + 30) continue;
     const size = h ? 14 : 12; g.font = `${h ? 700 : 500} ${size}px -apple-system,system-ui,Arial,sans-serif`;
     const lines = wrap(text, h ? 130 : Math.max(sw - 4, 30)), w = Math.max(...lines.map(l => g.measureText(l).width)), hh = lines.length * size * 1.15;
-    if (!h && (w > sw + 2 || hh > sh + 2)) continue;
+    if (!h && (w > sw + 2 || hh > sh + 2)) continue; if (wide()) x = Math.max(w / 2 + 4, Math.min(W - w / 2 - 4, x)); // keep names at the mall's edges on screen
     const r = [x - w / 2 - 2, y - hh / 2 - 1, x + w / 2 + 2, y + hh / 2 + 1]; if (used.some(u => r[0] < u[2] && r[2] > u[0] && r[1] < u[3] && r[3] > u[1])) continue; used.push(r);
-    lines.forEach((l, i) => { const ly = y + (i - (lines.length - 1) / 2) * size * 1.15; g.lineWidth = 3; g.strokeStyle = s === sel ? '#d6204e' : h ? '#ffc53d' : '#dfe6ee'; g.strokeText(l, x, ly); g.fillStyle = s === sel ? '#fff' : '#1c1b19'; g.fillText(l, x, ly) });
+    lines.forEach((l, i) => { const ly = y + (i - (lines.length - 1) / 2) * size * 1.15; g.lineWidth = 3; g.strokeStyle = s === sel ? GREEN : h ? '#ffc53d' : '#dfe6ee'; g.strokeText(l, x, ly); g.fillStyle = s === sel ? '#fff' : '#1c1b19'; g.fillText(l, x, ly) });
   }
 }
 
@@ -311,7 +334,7 @@ function setFloor(i) { floor = i; [...$('floors').children].reverse().forEach((b
 const sameName = s => M.stores.filter(o => o.keys[0] === s.keys[0]);
 function reroute(refit) {
   const from = { p: me.p, f: me.f }; path = sel ? route(from, [sel]) : null;
-  card(); if (refit && sel) { if (path) { setFloor(from.f); show(box(path.path.map(q => q.p).concat(extent(sel))), 4, from.p) } else show(box(extent(sel)), Math.max(3, fit * 1.4)) } draw();
+  card(); if (refit && sel) { if (path) { setFloor(from.f); show(box(path.path.map(q => q.p).concat(extent(sel))), from.p) } else show(box(extent(sel))) } draw();
 }
 function select(s, exact) {
   if (!exact) { const same = sameName(s); if (same.length > 1) s = route({ p: me.p, f: me.f }, same)?.to || s }
@@ -370,7 +393,7 @@ function startDrag(what, x, y) {
   (function step(now) {
     if (!drag) return; const s = Math.min(.05, Math.max(0, now - last) / 1000), [x, y] = drag.at, t = head() + 45, b = H - sheet() - 45; last = now;
     const push = (v, lo, hi) => Math.max(-1, Math.min(0, (v - lo) / 45)) + Math.min(1, Math.max(0, (v - hi) / 45)); // near an edge the map scrolls along
-    view.y += push(y, t, b) * 420 * s / view.k; view.x += push(x, 30, W - 30) * 260 * s / view.k; clamp();
+    view.y += push(y, t, b) * 420 * s / view.k; if (!wide()) view.x += push(x, 30, W - 30) * 260 * s / view.k; clamp();
     const q = toW(x + drag.dx, y + drag.dy), p = [Math.max(world[0], Math.min(world[2], q[0])), Math.max(world[1], Math.min(world[3], q[1]))];
     if (!drawn || dist(p, drawn) > .3) { drawn = p; drag.what === 'me' ? place(p) : movePark(p) } draw(); requestAnimationFrame(step);
   })(last);
@@ -381,7 +404,7 @@ function place(p) {
   me = { p, acc: 5, t: now, f: floor, hand: true }; if (d > 0) remember(me); if (sel) reroute(false);
 }
 function movePark(p) { visit.park = { at: ll(p), f: floor, t: visit.park.t }; saveVisit(); parkSpot(); if (sel) reroute(false) }
-function endDrag() { drag = null; saveVisit(); if (sel) card(); else status(); draw() }
+function endDrag() { drag = null; settle(); saveVisit(); if (sel) card(); else status(); draw() }
 
 // ---------- GPS ----------
 function newVisit() { visit = { trail: [], park: null, last: null }; if (!away) store.set('visit', '') }
@@ -416,7 +439,7 @@ function onFix(pos) {
   if (!me.hand && moved < 2 * c.accuracy && now - me.t < STALE) { const a = Math.min(1, Math.max(.35, 5 / c.accuracy)); q = [me.p[0] + (p[0] - me.p[0]) * a, me.p[1] + (p[1] - me.p[1]) * a] }
   me = { p: q, acc: c.accuracy, t: now, f: me.f }; remember(me);
   if (sel) reroute(first); else card();
-  if (follow && !sel) show([q[0], q[1], q[0], q[1]], Math.max(view.k, fit * 1.4)); draw();
+  if (follow && !sel) show([q[0], q[1], q[0], q[1]], null, true); draw();
 }
 function onGpsErr(e) {
   if (e.code === 1) { gpsErr = 'Location is blocked, by your browser settings or by the site showing this page.'; store.set('gps', ''); stopGps() } else if (!gps && !me.hand) gpsErr = 'No GPS signal yet. Still trying…';
@@ -427,23 +450,41 @@ function startGps() {
   if (!navigator.geolocation || !isSecureContext) { gpsErr = 'Location needs this page to be opened over https.'; return card() }
   gpsErr = ''; watch = navigator.geolocation.watchPosition(onFix, onGpsErr, { enableHighAccuracy: true, maximumAge: 2000, timeout: 20000 }); $('gps').setAttribute('aria-pressed', true); store.set('gps', 1); card();
 }
-$('gps').onclick = () => { if (!compass) startCompass(); follow = true; if (watch === null) startGps(); else { if (gps && !away && hold) { me = { p: gps.p, acc: gps.acc, t: gps.t, f: me.f }; hold = null; if (sel) reroute(false) } { setFloor(me.f); show([me.p[0], me.p[1], me.p[0], me.p[1]], Math.max(view.k, fit * 1.4)) } } };
+$('gps').onclick = () => { if (!compass) startCompass(); follow = true; if (watch === null) startGps(); else { if (gps && !away && hold) { me = { p: gps.p, acc: gps.acc, t: gps.t, f: me.f }; hold = null; if (sel) reroute(false) } { setFloor(me.f); show([me.p[0], me.p[1], me.p[0], me.p[1]], null, true) } } };
 setInterval(() => { dial(); if (sel) card(); else status(); draw() }, 5000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden && watch !== null) { navigator.geolocation.clearWatch(watch); startGps() } });
 
-// ---------- touch: one finger pans, two zoom; there is no rotation ----------
-const ptr = new Map(); let moved = 0, pinch = 0, grab = null; // grab: what a drag would pick up
-function zoomAt(x, y, f) { const a = toW(x, y); view.k *= f; view.k = Math.max(fit, Math.min(Math.max(fit * 3.5, 9), view.k)); const b = toW(x, y); view.x += a[0] - b[0]; view.y += a[1] - b[1]; draw() }
-cv.addEventListener('pointerdown', e => { cv.setPointerCapture(e.pointerId); ptr.set(e.pointerId, [e.clientX, e.clientY]); anim++; if (ptr.size === 1) { moved = 0; grab = hit(e.clientX, e.clientY) } else { moved = 99; grab = null; if (drag) endDrag() } pinch = 0; $('q').blur() });
+// ---------- touch: one finger scrolls, two zoom; there is no rotation ----------
+const ptr = new Map(); let moved = 0, grab = null; // grab: what a drag would pick up
+let pan = null; // { x, y: where it began, axis: 'y' while it only scrolls along the mall, vx, vy, t }
+const newPan = ([x, y], axis = null) => pan = { x, y, axis, vx: 0, vy: 0, t: performance.now() };
+function zoomAt(x, y, f) { const a = toW(x, y); view.k = limit(view.k * f); const b = toW(x, y); view.x += a[0] - b[0]; view.y += a[1] - b[1]; draw() }
+cv.addEventListener('pointerdown', e => { cv.setPointerCapture(e.pointerId); ptr.set(e.pointerId, [e.clientX, e.clientY]); anim++; newPan([e.clientX, e.clientY]); if (ptr.size === 1) { moved = gliding ? 99 : 0; gliding = false; // a touch that stops a glide picks nothing
+    grab = hit(e.clientX, e.clientY) } else { moved = 99; grab = null; if (drag) endDrag() } $('q').blur() });
 cv.addEventListener('pointermove', e => {
   const o = ptr.get(e.pointerId); if (!o) return; const n = [e.clientX, e.clientY], before = [...ptr.values()].map(p => [...p]); ptr.set(e.pointerId, n); const after = [...ptr.values()];
   const mid = a => [a.reduce((s, p) => s + p[0], 0) / a.length, a.reduce((s, p) => s + p[1], 0) / a.length], a = mid(before), b = mid(after);
   moved += dist(o, n); if (grab) { if (drag) drag.at = n; else if (moved > 6) startDrag(grab, ...n); return }
-  if (moved > 8) { follow = false; view.x -= (b[0] - a[0]) / view.k; view.y -= (b[1] - a[1]) / view.k } if (after.length === 2) zoomAt(b[0], b[1], dist(after[0], after[1]) / Math.max(1, dist(before[0], before[1]))); draw();
+  if (after.length > 1) { follow = false; view.x -= (b[0] - a[0]) / view.k; view.y -= (b[1] - a[1]) / view.k; if (after.length === 2) zoomAt(b[0], b[1], dist(after[0], after[1]) / Math.max(1, dist(before[0], before[1]))); return draw() }
+  if (moved <= 8) return; follow = false;
+  const X = Math.abs(n[0] - pan.x), Y = Math.abs(n[1] - pan.y), mx = n[0] - o[0], my = n[1] - o[1], now = performance.now(), s = Math.max(.004, (now - pan.t) / 1000);
+  if (!pan.axis) pan.axis = wide() || Y > 1.7 * X ? 'y' : 'free';
+  if (pan.axis === 'y' && X > (wide() ? 80 : 50) && X > 1.2 * Y) pan.axis = 'free'; // a long, clearly sideways drag
+  const free = pan.axis === 'free'; if (free) view.x -= mx / view.k; view.y -= my / view.k;
+  pan.vx = pan.vx * .6 + (free ? mx / s : 0) * .4; pan.vy = pan.vy * .6 + my / s * .4; pan.t = now; draw();
 });
-const up = e => { grab = null; if (drag) { ptr.delete(e.pointerId); return endDrag() } if (!ptr.delete(e.pointerId) || e.type !== 'pointerup' || moved > 8) return; tap(toW(e.clientX, e.clientY)) };
+const up = e => {
+  grab = null; if (drag) { ptr.delete(e.pointerId); return endDrag() } if (!ptr.delete(e.pointerId)) return;
+  if (ptr.size) return newPan([...ptr.values()][0]);
+  if (e.type !== 'pointerup' || moved > 8) { const still = performance.now() - pan.t > 70, cap = v => still ? 0 : Math.max(-3000, Math.min(3000, v)); return settle(cap(pan.vx), cap(pan.vy)) }
+  settle(); tap(toW(e.clientX, e.clientY));
+};
 cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
-cv.addEventListener('wheel', e => { e.preventDefault(); zoomAt(e.clientX, e.clientY, Math.exp(-e.deltaY * (e.ctrlKey ? .01 : .0015))) }, { passive: false });
+let wheelEnd = 0; // wheel or two fingers on a trackpad scroll; pinching, or the wheel with Ctrl, zooms
+cv.addEventListener('wheel', e => {
+  e.preventDefault(); anim++; follow = false; if (e.ctrlKey || e.metaKey) zoomAt(e.clientX, e.clientY, Math.exp(-e.deltaY * .01)); else { view.y += e.deltaY / view.k; if (!wide()) view.x += e.deltaX / view.k; draw() }
+  clearTimeout(wheelEnd); wheelEnd = setTimeout(settle, 180);
+}, { passive: false });
 for (const t of ['gesturestart', 'gesturechange']) document.addEventListener(t, e => e.preventDefault());
 function tap(p) {
   if (visit.park && dist(toS(p), toS(parkSpot().p)) < 22) { matches = []; $('q').value = ''; $('clear').hidden = true; return select(PARK, true) }
@@ -453,7 +494,7 @@ function tap(p) {
 // ---------- boot ----------
 if (M.floors.length > 1) M.floors.forEach((f, i) => { const b = document.createElement('button'); b.textContent = f.short || f.name; b.setAttribute('aria-label', f.name); b.onclick = () => setFloor(i); $('floors').prepend(b) });
 $('lang').onclick = () => { lang = lang === 'he' ? 'en' : 'he'; store.set('lang', lang); $('lang').textContent = lang === 'he' ? 'EN' : 'עב'; if (sel) card(); draw() }; $('lang').textContent = lang === 'he' ? 'EN' : 'עב';
-addEventListener('resize', resize); setFloor(0); resize(); view.x = me.p[0]; view.y = me.p[1]; draw(); if (store.get('gps')) startGps(); status(); dial();
+addEventListener('resize', resize); setFloor(0); resize(); view.y = me.p[1]; draw(); if (store.get('gps')) startGps(); status(); dial();
 })();
 </script>
 </body>
