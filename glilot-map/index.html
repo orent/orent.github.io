@@ -115,6 +115,9 @@ const inside = ([x, y], ps) => { let c = false; for (let i = 0, j = ps.length - 
 const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
 const nearSeg = (p, a, b) => { const dx = b[0] - a[0], dy = b[1] - a[1], l = dx * dx + dy * dy; const t = l ? Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l)) : 0; return [a[0] + t * dx, a[1] + t * dy] };
 for (const s of [...M.stores, ...M.shapes]) { s.pts = s.poly.map(xy); s.box = box(s.pts); s.mid = labelPoint(s) }
+{ // service blocks that stand apart beyond either end of the mall: nothing leads to them
+  const [, top, , bottom] = box(M.stores.filter(s => !s.icon).flatMap(s => s.pts)); M.shapes = M.shapes.filter(s => s.kind === 'walk' || s.box[3] > top && s.box[1] < bottom);
+}
 function labelPoint(s) { // the point deepest inside the shape, on a coarse grid
   const [a, b, c, d] = s.box; let best = null, r = -1;
   for (let i = 1; i < 12; i++) for (let j = 1; j < 12; j++) {
